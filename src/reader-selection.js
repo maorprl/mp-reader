@@ -34,22 +34,32 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
   let drag;
   let frame = 0;
   let scroller;
-  function repaint() {
+  function repaint(now = performance.now()) {
     frame = 0;
     if (signal.aborted || !endpoints.length) return;
     const bounds = stage.getBoundingClientRect();
     const visible = viewport.getBoundingClientRect();
-    const edge = 36;
+    const edge = 24;
     if (drag) {
       const above = visible.top + edge - drag.y;
       const below = drag.y - (visible.bottom - edge);
-      const speed = below > 0 ? Math.min(4, below / 10) : above > 0 ? -Math.min(4, above / 10) : 0;
+      const penetration = below > 0 ? below : above > 0 ? -above : 0;
+      const elapsed = Math.min(32, Math.max(0, now - (drag.lastFrame ?? now)));
+      drag.lastFrame = now;
+      const intensity = Math.min(1, Math.abs(penetration) / edge);
+      const speed = Math.sign(penetration) * 70 * intensity ** 2;
+      if (!speed || Math.sign(speed) !== Math.sign(drag.scrollRemainder)) drag.scrollRemainder = 0;
       if (speed && !drag.releasing) {
-        const top = scroller.scrollTop;
-        scroller.scrollTop += speed;
-        if (scroller.scrollTop !== top) {
-          progress.clearZoomEdge();
-          progress.followScroll = true;
+        drag.scrollRemainder += speed * elapsed / 1000;
+        const step = Math.trunc(drag.scrollRemainder);
+        if (step) {
+          drag.scrollRemainder -= step;
+          const top = scroller.scrollTop;
+          scroller.scrollTop += step;
+          if (scroller.scrollTop !== top) {
+            progress.clearZoomEdge();
+            progress.followScroll = true;
+          }
         }
       }
       const y = Math.max(visible.top + 3, Math.min(visible.bottom - 3, drag.y));
