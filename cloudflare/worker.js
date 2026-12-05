@@ -1,3 +1,5 @@
+import {driveCallback, driveConfigured, driveRoute, scheduledDrive, syncDrive} from './drive.js';
+
 const origins = new Set(['https://mp-reader.vercel.app', 'https://reader.mpreader.invalid']);
 const fields = new Set(['location', 'bookmarks', 'highlights']);
 const bookPattern = /^[a-f0-9]{64}$/;
@@ -89,7 +91,10 @@ async function configuredLibrary(db, selected) {
 }
 
 export default {
-  async fetch(request, env) {
+  scheduled(_event, env, ctx) {
+    ctx.waitUntil(scheduledDrive(env));
+  },
+  async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin');
     const headers = {
       'Cache-Control': 'no-store',
@@ -103,9 +108,12 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers});
     const path = new URL(request.url).pathname;
     try {
+      if (request.method === 'GET' && path === '/drive/callback') {
+        return await driveCallback(env, new URL(request.url));
+      }
       if (request.method === 'GET' && path === '/') {
         const result = await env.DB.prepare('SELECT 1 AS ok').first();
-        return reply({databaseConnected: result.ok === 1, syncVersion: 8});
+        return reply({databaseConnected: result.ok === 1, syncVersion: 9});
       }
       if (request.method !== 'POST') return reply({error: 'method'}, 405);
 
@@ -134,6 +142,9 @@ export default {
       const device = await db.prepare('SELECT library FROM sync_devices WHERE token = ?').bind(await digest(token)).first();
       if (!device) return reply({error: 'auth'}, 401);
       const {library} = device;
+      if (['/drive/status', '/drive/connect'].includes(path)) {
+        return await driveRoute(env, ctx, library, path, reply);
+      }
       if (['/catalog', '/upload', '/publish', '/download'].includes(path)) {
         return await catalog(request, db, library, path, reply);
       }
@@ -141,14 +152,19 @@ export default {
       if (Number(request.headers.get('Content-Length')) > 500000) return reply({error: 'size'}, 413);
       const raw = await request.text();
       if (raw.length > 500000) return reply({error: 'size'}, 413);
-      const {book, changes = {}} = JSON.parse(raw);
+      const {book, title, changes = {}} = JSON.parse(raw);
       if (typeof book !== 'string' || !/^[a-f0-9]{64}$/.test(book) ||
           !changes || typeof changes !== 'object' || Array.isArray(changes)) return reply({error: 'input'}, 400);
 
       const statements = [];
+      const highlightIndex = Object.keys(changes).indexOf('highlights');
       for (const [field, entry] of Object.entries(changes)) {
         if (!fields.has(field) || !entry || !Object.hasOwn(entry, 'value') ||
             !Number.isSafeInteger(entry.base) || entry.base < 0) return reply({error: 'field'}, 400);
+        if (field === 'highlights' && (!Array.isArray(entry.value) ||
+            entry.value.some(item => !item || typeof item.cfi !== 'string' ||
+              (item.noteVersions != null && (!Array.isArray(item.noteVersions) ||
+                item.noteVersions.some(note => typeof note !== 'string')))))) return reply({error:'highlights'},400);
         statements.push(db.prepare(
           'INSERT INTO sync_fields SELECT ?, ?, ?, ?, 1 WHERE ? = 0 OR EXISTS (SELECT 1 FROM sync_fields WHERE library = ? AND book = ? AND field = ?) ' +
           'ON CONFLICT(library, book, field) DO UPDATE SET value = excluded.value, rev = sync_fields.rev + 1 WHERE sync_fields.rev = ?'
@@ -156,7 +172,12 @@ export default {
       }
       statements.push(db.prepare('SELECT field, value, rev FROM sync_fields WHERE library = ? AND book = ?').bind(library, book));
       const results = await db.batch(statements);
-      return reply({fields: Object.fromEntries(results.pop().results.map(row => [
+      const rows = results.pop().results;
+      const highlightsWritten = highlightIndex < 0 ? undefined : Boolean(results[highlightIndex].meta.changes);
+      if (driveConfigured(env) && rows.some(row => row.field === 'highlights')) {
+        ctx.waitUntil(syncDrive(env, library, book, title).catch(error => console.error('Drive sync failed', error.status ?? error.name)));
+      }
+      return reply({highlightsWritten, fields: Object.fromEntries(rows.map(row => [
         row.field, {value: JSON.parse(row.value), rev: row.rev},
       ]))});
     } catch (error) {

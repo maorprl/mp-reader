@@ -4,7 +4,7 @@ import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {allBooks,getBook,saveBook,removeBook} from './db.js';
 import {attachReaderTools, defaultLayout, setReaderLayout} from './reader-tools.js';
-import {setupSync, showPairingScreen, syncBook, isPaired, readCatalog, uploadBook, downloadBook, identify, localLibrary} from './sync.js';
+import {setupSync, showPairingScreen, syncBook, isPaired, readCatalog, uploadBook, downloadBook, identify, localLibrary, hasPendingNotes} from './sync.js';
 import {readingPageOffset, textLineAt} from './reading-page.js';
 import './style.css';
 pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
@@ -29,6 +29,17 @@ const fontAt = steps => Math.max(70, Math.min(200, state.font + steps * 5));
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function message(t){const m=document.querySelector('#notice');if(m){m.textContent=t;m.hidden=false;setTimeout(()=>{if(m.textContent===t)m.hidden=true},4000);}else alert(t);}
 let libraryRequest = 0;
+
+async function syncPendingLibraryNotes(books, canApply) {
+  for (const book of books) {
+    if (!canApply()) break;
+    if (hasPendingNotes(book)) await syncBook(book, saveBook, canApply).catch(console.error);
+  }
+}
+
+window.addEventListener('online', () => {
+  if (!state.book && isPaired()) refresh().catch(console.error);
+});
 async function refresh() {
   const request = ++libraryRequest;
   if (!isPaired()) {
@@ -40,6 +51,7 @@ async function refresh() {
   if (request !== libraryRequest || state.book || !isPaired()) return;
   state.books = books;
   library();
+  syncPendingLibraryNotes(books, () => request === libraryRequest && !state.book && isPaired()).catch(console.error);
   if (!isPaired()) return;
   try {
     const {books: remote} = await readCatalog();

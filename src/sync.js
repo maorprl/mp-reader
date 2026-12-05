@@ -1,3 +1,5 @@
+import {mergeHighlights} from '../shared/merge-highlights.js';
+
 const endpoint = 'https://lucky-unit-12e9.maorperlov.workers.dev';
 const tokenKey = 'mp-reader-sync-token';
 const scopeKey = 'mp-reader-local-library';
@@ -41,7 +43,7 @@ export async function syncBook(book, persist, canApply = () => true) {
   const next = earlier.catch(() => {}).then(async () => {
     if (localStorage.getItem(tokenKey) !== token) return;
     const baseline = JSON.parse(localStorage.getItem(key) || '{}');
-    const snapshot = Object.fromEntries(fields.map(field => [field, book[field] ?? (field === 'location' ? null : [])]));
+    const snapshot = structuredClone(Object.fromEntries(fields.map(field => [field, book[field] ?? (field === 'location' ? null : [])])));
     const changes = {};
     for (const field of fields) {
       const value = snapshot[field];
@@ -50,7 +52,26 @@ export async function syncBook(book, persist, canApply = () => true) {
         changes[field] = {value, base: baseline[field]?.rev ?? 0};
       }
     }
-    const {fields: remote} = await call('/book', {book: hash, changes}, token);
+    const {fields: remote, highlightsWritten} = await call('/book', {book: hash, title: book.title, changes}, token);
+    let highlightBase = baseline.highlights?.value ?? [];
+    let highlightChange = changes.highlights;
+    let written = highlightsWritten;
+    for (let attempt = 0; highlightChange && written === false && attempt < 4; attempt++) {
+      if (localStorage.getItem(tokenKey) !== token) return;
+      const latest = remote.highlights;
+      if (!latest) break;
+      const merged = mergeHighlights(highlightBase, highlightChange.value, latest.value);
+      if (JSON.stringify(merged) === JSON.stringify(latest.value)) break;
+      highlightBase = latest.value;
+      highlightChange = {value: merged, base: latest.rev};
+      const retry = await call('/book', {book: hash, title: book.title, changes: {highlights: highlightChange}}, token);
+      remote.highlights = retry.fields.highlights;
+      written = retry.highlightsWritten;
+    }
+    // Keep local edits pending if concurrent writes exhausted the retries.
+    if (highlightChange && written === false && remote.highlights &&
+        JSON.stringify(mergeHighlights(highlightBase, highlightChange.value, remote.highlights.value)) !==
+        JSON.stringify(remote.highlights.value)) delete remote.highlights;
     if (localStorage.getItem(tokenKey) !== token) return;
     const apply = Boolean(persist && canApply());
     let changed = false;
@@ -78,6 +99,17 @@ export async function syncBook(book, persist, canApply = () => true) {
   } finally {
     if (pending.get(key) === next) pending.delete(key);
   }
+}
+
+export function hasPendingNotes(book) {
+  const token = localStorage.getItem(tokenKey);
+  if (!token || book.type !== 'epub') return false;
+  const baseline = book.syncHash && JSON.parse(
+    localStorage.getItem('mp-reader-sync:' + token + ':' + book.syncHash) || '{}',
+  ).highlights;
+  return baseline
+    ? JSON.stringify(book.highlights ?? []) !== JSON.stringify(baseline.value)
+    : Boolean(book.highlights?.some(entry => entry.note || entry.noteVersions?.length));
 }
 
 export function showPairingScreen(root, onConnectionChange) {
@@ -119,6 +151,11 @@ export function setupSync(button, onConnectionChange) {
     const panel = document.createElement('dialog');
     panel.dir = 'rtl';
     panel.innerHTML = `<h2>סנכרון מכשירים</h2>
+      <section aria-label="Google Drive">
+        <p data-drive-status role="status"></p>
+        <button type="button" data-drive-connect hidden>חבר Google Drive</button>
+        <a data-drive-link rel="noopener noreferrer" hidden>פתח את תיקיית ההערות</a>
+      </section>
       <button type="button" data-disconnect>נתק מכשיר</button>
       <button type="button" data-close>סגור</button>`;
     document.body.append(panel);
@@ -131,8 +168,59 @@ export function setupSync(button, onConnectionChange) {
       onConnectionChange().catch(console.error);
     };
     panel.querySelector('[data-close]').onclick = () => panel.close();
-    panel.addEventListener('close', () => panel.remove(), {once: true});
+    const driveStatus = panel.querySelector('[data-drive-status]');
+    const connect = panel.querySelector('[data-drive-connect]');
+    const link = panel.querySelector('[data-drive-link]');
+    let busy = false;
+    async function updateDriveStatus() {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const result = await call('/drive/status');
+        connect.hidden = !result.available;
+        connect.textContent = result.connected ? 'חבר מחדש את Google Drive' : 'חבר Google Drive';
+        link.hidden = !result.connected;
+        if (result.connected) link.href = result.folderUrl;
+        driveStatus.textContent = !result.available ? 'חיבור ל־Google Drive עדיין אינו זמין בשרת.' :
+          !result.connected ? 'Google Drive אינו מחובר.' :
+          result.pending ? 'Google Drive מחובר. יש ספרים שממתינים לסנכרון הערות.' :
+          'Google Drive מחובר. ההערות מסונכרנות.';
+      } catch {
+        driveStatus.textContent = 'מצב הסנכרון ל־Google Drive אינו זמין כרגע.';
+      } finally {
+        busy = false;
+      }
+    }
+    connect.onclick = async () => {
+      connect.disabled = true;
+      try {
+        const {url} = await call('/drive/connect');
+        if (!url) throw new Error('Drive unavailable');
+        const authorization = document.createElement('a');
+        authorization.href = url;
+        authorization.textContent = 'המשך לחיבור בחשבון Google';
+        authorization.rel = 'noopener noreferrer';
+        if (location.hostname !== 'reader.mpreader.invalid') authorization.target = '_blank';
+        panel.querySelector('[data-drive-authorization]')?.remove();
+        authorization.dataset.driveAuthorization = '';
+        connect.after(authorization);
+        authorization.focus();
+      } catch {
+        driveStatus.textContent = 'לא ניתן להתחיל את החיבור ל־Google Drive כרגע.';
+      } finally {
+        connect.disabled = false;
+      }
+    };
+    if (location.hostname !== 'reader.mpreader.invalid') link.target = '_blank';
     panel.showModal();
+    const interval = setInterval(updateDriveStatus, 5000);
+    window.addEventListener('focus', updateDriveStatus);
+    panel.addEventListener('close', () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', updateDriveStatus);
+      panel.remove();
+    }, {once: true});
+    updateDriveStatus();
   };
 }
 

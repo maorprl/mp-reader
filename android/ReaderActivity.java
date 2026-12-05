@@ -83,7 +83,19 @@ public final class ReaderActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return request.isForMainFrame();
+                if (!request.isForMainFrame()) return false;
+                Uri uri = request.getUrl();
+                String path = uri.getPath();
+                if (request.hasGesture() && "https".equals(uri.getScheme()) && path != null &&
+                        (("accounts.google.com".equals(uri.getHost()) && "/o/oauth2/v2/auth".equals(path)) ||
+                        ("drive.google.com".equals(uri.getHost()) && path.startsWith("/drive/folders/")))) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (android.content.ActivityNotFoundException error) {
+                        Toast.makeText(ReaderActivity.this, "No browser available", Toast.LENGTH_SHORT).show();
+                    }
+                }
+                return true;
             }
 
             @Override
