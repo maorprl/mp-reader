@@ -687,10 +687,10 @@ export function attachReaderTools({root, book, rendition, language, direction, p
           chapter.hidden = false;
         }
       }).catch(report);
-      if (entry.note) {
+      for (const text of [entry.note, ...(entry.noteVersions ?? [])].filter(Boolean)) {
         const note = document.createElement('p');
         note.dir = 'auto';
-        note.textContent = entry.note;
+        note.textContent = text;
         item.append(note);
       }
       item.append(listButton(t.passage, () => jump(target)),
@@ -777,6 +777,7 @@ export function attachReaderTools({root, book, rendition, language, direction, p
     event.preventDefault();
     if (!selected) return;
     selected.note = highlightForm.querySelector('textarea').value.trim();
+    delete selected.noteVersions;
     selected = null;
     highlightForm.hidden = true;
     showHighlights();

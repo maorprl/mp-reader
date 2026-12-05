@@ -46,3 +46,25 @@ To distribute independent Windows/Android apps, packaging with Tauri or Capacito
 - EPUB navigation direction relies on document metadata; Hebrew books may require additional RTL testing
 - PDF currently has no selectable text layer
 - Not tested against real EPUB and PDF files yet
+
+## Google Drive notes sync
+
+Deploy `cloudflare/worker.js` as an ES module with its imports, using the
+existing D1 `DB` binding. Keep the existing library access settings.
+
+1. Enable Google Drive API in the Google Cloud project. Create a Web
+   application OAuth client and register the Worker's exact HTTPS OAuth
+   callback URL, ending in `/drive/callback`.
+2. Set `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_URI` on the Worker. Store
+   `GOOGLE_CLIENT_SECRET` as a Worker secret. The Worker uses it to encrypt
+   stored refresh tokens, so changing it requires reconnecting Google Drive.
+3. Add a Worker cron trigger with `*/2 * * * *` to retry pending book exports
+   when every reader is closed. Deploy the Worker before deploying the client.
+
+Open **סנכרון מכשירים** in MP Reader, choose **חבר Google Drive**, then use the
+Google consent link. The connection belongs to the paired library. The Worker
+creates **הערות mp-reader** in My Drive. You can move that folder to your books
+folder in Google Drive. Each EPUB has one JSON file, created when it first has a
+note. Existing synced notes are included. Later additions, edits and deletions
+made inside MP Reader update that file. The app requests only the
+`drive.file` scope and keeps the existing device login.
