@@ -31,6 +31,32 @@ async function identify(book) {
   return book.syncHash;
 }
 
+// Merge by stable EPUB CFI. No deletion may be inferred from an older snapshot.
+// Until explicit tombstones are supported, removed highlights can reappear after sync.
+function mergeHighlights(local = [], remote = []) {
+  const result = local.map(item => ({...item}));
+  const seen = new Map(result.map((item, index) => [item.cfi, index]));
+  for (const item of remote) {
+    if (!item?.cfi) continue;
+    const index = seen.get(item.cfi);
+    if (index === undefined) {
+      seen.set(item.cfi, result.length);
+      result.push({...item});
+      continue;
+    }
+    const existing = result[index];
+    const ranges = [...new Set([...(existing.additionalRanges ?? []), ...(item.additionalRanges ?? [])])];
+    if (ranges.length) existing.additionalRanges = ranges;
+    // Preserve both differing notes rather than silently discarding either.
+    if (!existing.note && item.note) existing.note = item.note;
+    else if (existing.note && item.note && existing.note !== item.note &&
+             !existing.note.includes(item.note)) {
+      existing.note += '\\n\\n[Note from another device]\\n' + item.note;
+    }
+  }
+  return result;
+}
+
 export async function syncBook(book, persist, canApply = () => true) {
   if (book.localLibrary && book.localLibrary !== localLibrary()) return;
   const token = localStorage.getItem(tokenKey);
@@ -41,43 +67,80 @@ export async function syncBook(book, persist, canApply = () => true) {
   const next = earlier.catch(() => {}).then(async () => {
     if (localStorage.getItem(tokenKey) !== token) return;
     const baseline = JSON.parse(localStorage.getItem(key) || '{}');
-    const snapshot = Object.fromEntries(fields.map(field => [field, book[field] ?? (field === 'location' ? null : [])]));
+    const regularFields = fields.filter(field => field !== 'highlights');
+    const snapshot = Object.fromEntries(regularFields.map(field =>
+      [field, book[field] ?? (field === 'location' ? null : [])]));
     const changes = {};
-    for (const field of fields) {
+    for (const field of regularFields) {
       const value = snapshot[field];
       if (baseline[field] ? JSON.stringify(value) !== JSON.stringify(baseline[field].value) :
           (Array.isArray(value) ? value.length : value != null)) {
         changes[field] = {value, base: baseline[field]?.rev ?? 0};
       }
     }
+
+    // Read the cloud version first, without writing the local highlight snapshot.
     const {fields: remote} = await call('/book', {book: hash, changes}, token);
     if (localStorage.getItem(tokenKey) !== token) return;
     const apply = Boolean(persist && canApply());
     let changed = false;
-    for (const field of fields) {
+    for (const field of regularFields) {
       if (!remote[field]) continue;
-      const current = book[field] ?? (field === 'location' ? null : []);
-      if (JSON.stringify(current) !== JSON.stringify(snapshot[field])) continue;
+      if (JSON.stringify(book[field] ?? (field === 'location' ? null : [])) !==
+          JSON.stringify(snapshot[field])) continue;
       if (JSON.stringify(snapshot[field]) === JSON.stringify(remote[field].value)) continue;
       if (!apply) continue;
       if (Array.isArray(book[field])) book[field].splice(0, book[field].length, ...remote[field].value);
       else book[field] = remote[field].value;
       changed = true;
     }
+
+    const cloudHighlights = Array.isArray(remote.highlights?.value) ? remote.highlights.value : [];
+    const localHighlights = book.highlights ?? [];
+    const combined = mergeHighlights(localHighlights, cloudHighlights);
+    if (apply && JSON.stringify(localHighlights) !== JSON.stringify(combined)) {
+      if (Array.isArray(book.highlights)) book.highlights.splice(0, book.highlights.length, ...combined);
+      else book.highlights = combined;
+      changed = true;
+    }
+    // Commit the merged local copy, including a recovery snapshot, before cloud writes.
     if (changed) await persist(book);
-    const acknowledged = Object.fromEntries(fields.flatMap(field => {
+
+    let confirmed = remote.highlights;
+    if (apply && JSON.stringify(book.highlights ?? []) !== JSON.stringify(cloudHighlights)) {
+      let desired = book.highlights ?? [];
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await call('/book', {
+          book: hash, changes: {highlights: {value: desired, base: confirmed?.rev ?? 0}},
+        }, token);
+        if (localStorage.getItem(tokenKey) !== token) return;
+        confirmed = response.fields.highlights;
+        if (JSON.stringify(confirmed?.value ?? []) === JSON.stringify(desired)) break;
+        desired = mergeHighlights(book.highlights ?? [], confirmed?.value ?? []);
+        if (JSON.stringify(desired) !== JSON.stringify(book.highlights ?? [])) {
+          if (Array.isArray(book.highlights)) book.highlights.splice(0, book.highlights.length, ...desired);
+          else book.highlights = desired;
+          await persist(book);
+        }
+      }
+      if (JSON.stringify(confirmed?.value ?? []) !== JSON.stringify(book.highlights ?? []))
+        throw new Error('Highlight sync conflict: local copy was preserved');
+    }
+
+    const acknowledged = Object.fromEntries(regularFields.flatMap(field => {
       if (!remote[field]) return [];
-      if ((apply && JSON.stringify(book[field] ?? (field === 'location' ? null : [])) === JSON.stringify(remote[field].value)) || JSON.stringify(snapshot[field]) === JSON.stringify(remote[field].value)) return [[field, remote[field]]];
+      if ((apply && JSON.stringify(book[field] ?? (field === 'location' ? null : [])) === JSON.stringify(remote[field].value)) ||
+          JSON.stringify(snapshot[field]) === JSON.stringify(remote[field].value))
+        return [[field, remote[field]]];
       return baseline[field] ? [[field, baseline[field]]] : [];
     }));
+    if (confirmed && JSON.stringify(confirmed.value) === JSON.stringify(book.highlights ?? []))
+      acknowledged.highlights = confirmed;
     localStorage.setItem(key, JSON.stringify(acknowledged));
   });
   pending.set(key, next);
-  try {
-    await next;
-  } finally {
-    if (pending.get(key) === next) pending.delete(key);
-  }
+  try { await next; }
+  finally { if (pending.get(key) === next) pending.delete(key); }
 }
 
 export function showPairingScreen(root, onConnectionChange) {
