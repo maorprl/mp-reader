@@ -93,7 +93,7 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
     }
 
     const rectangles = document.createDocumentFragment();
-    handles.forEach((handle, index) => { handle.hidden = drag?.index !== index; });
+    handles.forEach((handle, index) => { handle.hidden = Boolean(drag) && drag.index !== index; });
     const [start, end] = endpoints;
     for (const contents of rendition.getContents()) {
       const index = contents.sectionIndex;
@@ -119,7 +119,7 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
         const caret = new ePub.CFI(point.cfi).toRange(contents.document).getBoundingClientRect();
         const y = caret.bottom + rect.top;
         const x = caret.left + rect.left;
-        if (!caret.height || y < visible.top || y > visible.bottom ||
+        if (y < visible.top || y > visible.bottom ||
             x < visible.left || x > visible.right) return;
         placeHandle(handles[i], x, y, bounds);
       });
