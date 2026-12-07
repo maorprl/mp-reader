@@ -305,51 +305,11 @@ export function attachReaderTools({root, book, rendition, language, direction, p
     let navigating = false;
     let pinch;
     let touchPress;
-    let holdTimer;
-    const cancelHold = () => clearTimeout(holdTimer);
-    if (contents && selection) {
-      contents.document.defaultView.addEventListener('pagehide', cancelHold, {once: true});
-      target.addEventListener('contextmenu', event => {
-        if (touchInput.has(contents) && !event.target.closest?.('a, input, textarea, [contenteditable]')) {
-          event.preventDefault();
-        }
-      }, true);
-    }
-
-    function selectWord(point) {
-      if (signal.aborted || progress.resizing || selection.active || !contents.document) return;
-      const doc = contents.document;
-      const pos = doc.caretPositionFromPoint?.(point.clientX, point.clientY);
-      const caret = pos ? null : doc.caretRangeFromPoint?.(point.clientX, point.clientY);
-      const node = pos?.offsetNode ?? caret?.startContainer;
-      const offset = pos?.offset ?? caret?.startOffset;
-      if (node?.nodeType !== Node.TEXT_NODE) return;
-      const words = Intl.Segmenter
-        ? Array.from(new Intl.Segmenter(language, {granularity: 'word'}).segment(node.data))
-        : Array.from(node.data.matchAll(/[^\s]+/g), match => ({
-          index: match.index, segment: match[0], isWordLike: true,
-        }));
-      const range = doc.createRange();
-      for (const word of words) {
-        const end = word.index + word.segment.length;
-        if (!word.isWordLike || word.index > offset || end < offset) continue;
-        range.setStart(node, word.index);
-        range.setEnd(node, end);
-        if (!Array.from(range.getClientRects()).some(rect =>
-          point.clientX >= rect.left - 1 && point.clientX <= rect.right + 1 &&
-          point.clientY >= rect.top && point.clientY <= rect.bottom)) continue;
-        draft = null;
-        selection.start(contents, range);
-        touchPress = null;
-        break;
-      }
-    }
     const distance = touches => Math.hypot(
       touches[0].clientX - touches[1].clientX,
       touches[0].clientY - touches[1].clientY,
     );
     target.addEventListener('touchstart', event => {
-      cancelHold();
       if (contents) touchInput.add(contents);
       touchPress = null;
       if (event.touches.length === 1 && !pinch) {
@@ -360,12 +320,6 @@ export function attachReaderTools({root, book, rendition, language, direction, p
           start: event.timeStamp, target: event.target,
           hadSelection: Boolean(draft || selection?.active || contents?.window.getSelection()?.toString()),
         };
-        if (contents && selection &&
-            !event.target.closest?.('a, button, input, textarea, select, label, video, audio, [contenteditable]')) {
-          // Suppress the native long-press gesture before it can begin.
-          if (event.cancelable) event.preventDefault();
-          if (!touchPress.hadSelection) holdTimer = setTimeout(() => selectWord(point), 550);
-        }
         return;
       }
       if (event.touches.length !== 2 || (!contents && !viewport.contains(event.target)) ||
@@ -381,7 +335,6 @@ export function attachReaderTools({root, book, rendition, language, direction, p
         // The iframe moves as we scroll. Screen coordinates stay fixed relative to the finger.
         const dx = point.screenX - touchPress.screenX;
         const dy = point.screenY - touchPress.screenY;
-        if (Math.hypot(dx, dy) > 8) cancelHold();
         if (progress.continuous && contents && !progress.resizing &&
             !contents.window.getSelection()?.toString() &&
             (touchPress.scrolling || (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)))) {
@@ -405,7 +358,6 @@ export function attachReaderTools({root, book, rendition, language, direction, p
       showFont(pinchSteps(pinch.ratio));
     }, {...options, passive: false});
     target.addEventListener('touchend', event => {
-      cancelHold();
       if (!pinch) {
         const start = touchPress;
         touchPress = null;
@@ -424,7 +376,6 @@ export function attachReaderTools({root, book, rendition, language, direction, p
       zoomTimeout = setTimeout(() => { zoomStatus.hidden = true; }, 900);
     }, {...options, passive: false});
     target.addEventListener('touchcancel', () => {
-      cancelHold();
       if (pinch) zoomStatus.hidden = true;
       pinch = null;
       press = null;
@@ -728,6 +679,9 @@ export function attachReaderTools({root, book, rendition, language, direction, p
     const text = selectionInBook?.toString().trim();
     if (!text || !selectionInBook.rangeCount) return;
     if (selection && touchInput.has(contents)) {
+      if (selection.active) return;
+      draft = null;
+      selection.start(contents, selectionInBook.getRangeAt(0));
       selectionInBook.removeAllRanges();
       return;
     }
