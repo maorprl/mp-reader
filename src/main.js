@@ -317,7 +317,10 @@ function watchReadingState(book, rendition, progress, tools, signal) {
 
 async function saveReadingState(book) {
   await saveBook(book);
-  syncBook(book).catch(console.error);
+  syncBook(book, saveBook).catch(error => {
+    console.error('Cloud sync pending; local highlights are preserved', error);
+    message('ההדגשה נשמרה במכשיר, אך הסנכרון לענן עדיין לא הצליח.');
+  });
 }
 
 function trackEpubProgress(epub, rendition, book, labels, token) {
