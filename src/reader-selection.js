@@ -72,15 +72,22 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
         drag.moved = false;
         const rect = contents.window.frameElement.getBoundingClientRect();
         const doc = contents.document;
-        const caret = doc.caretRangeFromPoint?.(x - rect.left, y - rect.top);
-        if (caret && caret.startContainer.nodeType === Node.TEXT_NODE) {
-          const caretRect = caret.getBoundingClientRect();
-          const localY = y - rect.top;
-          if (caretRect.height && localY >= caretRect.top - 2 && localY <= caretRect.bottom + 2) {
-            const target = location(contents, caret.startContainer, caret.startOffset);
-            const order = cfiOrder.compare(target.cfi, endpoints[1 - drag.index].cfi);
-            if (drag.index === 0 ? order < 0 : order > 0) endpoints[drag.index] = target;
-          }
+        // Chromium on Android may return a collapsed caret with zero height.
+        // Locate the text position from the finger instead of requiring a
+        // non-zero caret rectangle (which made handle drags appear to vanish).
+        const localX = x - rect.left;
+        const localY = y - rect.top;
+        const position = doc.caretPositionFromPoint?.(localX, localY);
+        const caret = position ? null : doc.caretRangeFromPoint?.(localX, localY);
+        const node = position?.offsetNode ?? caret?.startContainer;
+        const offset = position?.offset ?? caret?.startOffset;
+        if (node?.nodeType === Node.TEXT_NODE && Number.isInteger(offset)) {
+          const target = location(contents, node, offset);
+          const other = endpoints[1 - drag.index];
+          const order = target.index === other.index
+            ? cfiOrder.compare(target.cfi, other.cfi)
+            : Math.sign(target.index - other.index);
+          if (drag.index === 0 ? order < 0 : order > 0) endpoints[drag.index] = target;
         }
       }
     }
