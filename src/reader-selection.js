@@ -34,32 +34,22 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
   let drag;
   let frame = 0;
   let scroller;
-  function repaint(now = performance.now()) {
+  function repaint() {
     frame = 0;
     if (signal.aborted || !endpoints.length) return;
     const bounds = stage.getBoundingClientRect();
     const visible = viewport.getBoundingClientRect();
-    const edge = 24;
+    const edge = 36;
     if (drag) {
       const above = visible.top + edge - drag.y;
       const below = drag.y - (visible.bottom - edge);
-      const penetration = below > 0 ? below : above > 0 ? -above : 0;
-      const elapsed = Math.min(32, Math.max(0, now - (drag.lastFrame ?? now)));
-      drag.lastFrame = now;
-      const intensity = Math.min(1, Math.abs(penetration) / edge);
-      const speed = Math.sign(penetration) * 70 * intensity ** 2;
-      if (!speed || Math.sign(speed) !== Math.sign(drag.scrollRemainder)) drag.scrollRemainder = 0;
+      const speed = below > 0 ? Math.min(4, below / 10) : above > 0 ? -Math.min(4, above / 10) : 0;
       if (speed && !drag.releasing) {
-        drag.scrollRemainder += speed * elapsed / 1000;
-        const step = Math.trunc(drag.scrollRemainder);
-        if (step) {
-          drag.scrollRemainder -= step;
-          const top = scroller.scrollTop;
-          scroller.scrollTop += step;
-          if (scroller.scrollTop !== top) {
-            progress.clearZoomEdge();
-            progress.followScroll = true;
-          }
+        const top = scroller.scrollTop;
+        scroller.scrollTop += speed;
+        if (scroller.scrollTop !== top) {
+          progress.clearZoomEdge();
+          progress.followScroll = true;
         }
       }
       const y = Math.max(visible.top + 3, Math.min(visible.bottom - 3, drag.y));
@@ -72,28 +62,21 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
         drag.moved = false;
         const rect = contents.window.frameElement.getBoundingClientRect();
         const doc = contents.document;
-        // Chromium on Android may return a collapsed caret with zero height.
-        // Locate the text position from the finger instead of requiring a
-        // non-zero caret rectangle (which made handle drags appear to vanish).
-        const localX = x - rect.left;
-        const localY = y - rect.top;
-        const position = doc.caretPositionFromPoint?.(localX, localY);
-        const caret = position ? null : doc.caretRangeFromPoint?.(localX, localY);
-        const node = position?.offsetNode ?? caret?.startContainer;
-        const offset = position?.offset ?? caret?.startOffset;
-        if (node?.nodeType === Node.TEXT_NODE && Number.isInteger(offset)) {
-          const target = location(contents, node, offset);
-          const other = endpoints[1 - drag.index];
-          const order = target.index === other.index
-            ? cfiOrder.compare(target.cfi, other.cfi)
-            : Math.sign(target.index - other.index);
-          if (drag.index === 0 ? order < 0 : order > 0) endpoints[drag.index] = target;
+        const caret = doc.caretRangeFromPoint?.(x - rect.left, y - rect.top);
+        if (caret && caret.startContainer.nodeType === Node.TEXT_NODE) {
+          const caretRect = caret.getBoundingClientRect();
+          const localY = y - rect.top;
+          if (caretRect.height && localY >= caretRect.top - 2 && localY <= caretRect.bottom + 2) {
+            const target = location(contents, caret.startContainer, caret.startOffset);
+            const order = cfiOrder.compare(target.cfi, endpoints[1 - drag.index].cfi);
+            if (drag.index === 0 ? order < 0 : order > 0) endpoints[drag.index] = target;
+          }
         }
       }
     }
 
     const rectangles = document.createDocumentFragment();
-    handles.forEach((handle, index) => { handle.hidden = Boolean(drag) && drag.index !== index; });
+    handles.forEach((handle, index) => { handle.hidden = drag?.index !== index; });
     const [start, end] = endpoints;
     for (const contents of rendition.getContents()) {
       const index = contents.sectionIndex;
@@ -119,7 +102,7 @@ export function createReaderSelection({stage, viewport, rendition, progress, sig
         const caret = new ePub.CFI(point.cfi).toRange(contents.document).getBoundingClientRect();
         const y = caret.bottom + rect.top;
         const x = caret.left + rect.left;
-        if (y < visible.top || y > visible.bottom ||
+        if (!caret.height || y < visible.top || y > visible.bottom ||
             x < visible.left || x > visible.right) return;
         placeHandle(handles[i], x, y, bounds);
       });
