@@ -295,13 +295,9 @@ function watchReadingState(book, rendition, progress, tools, signal) {
     running = true;
     try {
       await syncBook(book, async updated => {
-        const moved = updated.location && updated.location !== progress.anchor;
-        if (moved) progress.anchor = updated.location;
         await saveBook(updated);
-        if (signal.aborted) return;
-        tools.refresh();
-        if (moved && progress.anchor === updated.location) await rendition.display(updated.location);
-      }, canApply);
+        if (!signal.aborted) tools.refresh();
+      }, canApply, {preserveReadingPosition: true});
     } catch (error) {
       if (!signal.aborted) console.error(error);
     } finally {
