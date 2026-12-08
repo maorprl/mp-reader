@@ -57,7 +57,7 @@ function mergeHighlights(local = [], remote = []) {
   return result;
 }
 
-export async function syncBook(book, persist, canApply = () => true) {
+export async function syncBook(book, persist, canApply = () => true, {preserveReadingPosition = false} = {}) {
   if (book.localLibrary && book.localLibrary !== localLibrary()) return;
   const token = localStorage.getItem(tokenKey);
   if (!token || book.type !== 'epub') return;
@@ -89,7 +89,7 @@ export async function syncBook(book, persist, canApply = () => true) {
       if (JSON.stringify(book[field] ?? (field === 'location' ? null : [])) !==
           JSON.stringify(snapshot[field])) continue;
       if (JSON.stringify(snapshot[field]) === JSON.stringify(remote[field].value)) continue;
-      if (!apply) continue;
+      if (!apply || (preserveReadingPosition && field === 'location')) continue;
       if (Array.isArray(book[field])) book[field].splice(0, book[field].length, ...remote[field].value);
       else book[field] = remote[field].value;
       changed = true;
