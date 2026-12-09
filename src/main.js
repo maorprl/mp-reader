@@ -6,6 +6,7 @@ import {allBooks,getBook,saveBook,removeBook} from './db.js';
 import {attachReaderTools, defaultLayout, setReaderLayout} from './reader-tools.js';
 import {setupSync, showPairingScreen, syncBook, isPaired, readCatalog, uploadBook, downloadBook, identify, localLibrary} from './sync.js';
 import {readingPageOffset, textLineAt} from './reading-page.js';
+import {mobiToEpub} from './mobi-convert.js';
 import './style.css';
 pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
 const app=document.querySelector('#app');
@@ -116,7 +117,7 @@ function libraryProgress(book) {
 function library(){document.title='mp-reader · הספרייה';app.innerHTML=`
 <header class="top"><div class="brand">📖 mp-reader <small class="reader-version" dir="ltr">v${readerVersion}</small></div><button id="sync-devices" type="button">סנכרון מכשירים</button></header>
 <main class="library"><div class="hero"><h1>הספרייה שלי</h1></div>
-<div class="actions">${isPaired() ? '<button type="button" id="share-library">סנכרן ספרים</button>' : ''}<h2>הספרים שלי <small>(${state.books.length})</small></h2><label class="primary">＋ הוספת ספרים<input id="pick" type="file" accept=".epub,.pdf" multiple hidden></label></div>
+<div class="actions">${isPaired() ? '<button type="button" id="share-library">סנכרן ספרים</button>' : ''}<h2>הספרים שלי <small>(${state.books.length})</small></h2><label class="primary">＋ הוספת ספרים<input id="pick" type="file" accept=".epub,.pdf,.mobi" multiple hidden></label></div>
 <div class="grid">${state.books.map(b=>`<article class="tile"><button class="cover" data-open="${esc(b.id)}"><span class="cover-icon">${b.type==='pdf'?'PDF':'EPUB'}</span><strong>${esc(b.title)}</strong></button><div class="tile-foot"><button class="book-name" data-open="${esc(b.id)}">${esc(b.title)}</button><small>${esc(libraryProgress(b))}</small>${b.remote ? '' : `<button class="delete" data-delete="${esc(b.id)}" aria-label="מחק עותק מקומי">🗑</button>`}</div></article>`).join('')}</div>
 ${state.books.length?'':'<div class="empty">אין עדיין ספרים.</div>'}
 </main><div id="notice" class="notice" hidden></div>`;
@@ -126,22 +127,27 @@ if (share) share.onclick = () => shareLibrary(share);
 app.querySelector('#pick').onchange=async event => {
   let uploadFailed = false;
   let duplicate = false;
+  let converted = false;
   for (const file of event.target.files) {
     try {
-      const {id, exists} = await importBook(file);
+      const {id, exists, fromMobi} = await importBook(file);
       duplicate ||= Boolean(exists);
-      if (id && !exists && isPaired() && /\.epub$/i.test(file.name)) {
+      converted ||= Boolean(fromMobi);
+      if (id && !exists && isPaired() && /\.(epub|mobi)$/i.test(file.name)) {
         try { await uploadBook(await getBook(id)); }
         catch (error) { console.error(error); uploadFailed = true; }
       }
     } catch (error) {
       console.error(error);
-      message('שמירת הקובץ נכשלה. בדוק מקום פנוי.');
+      message(error.message === 'mobi-size' ? 'קובץ MOBI גדול מדי (מעל 25 MB).' :
+        error.message === 'mobi-convert' ? 'לא ניתן להמיר MOBI זה. קבצים מוגני DRM אינם נתמכים.' :
+        'שמירת הקובץ נכשלה. בדוק מקום פנוי.');
     }
   }
   await refresh();
   if (uploadFailed) message('הספר נשמר במכשיר. ההעלאה לענן לא הושלמה.');
   else if (duplicate) message('הקובץ כבר נמצא בספרייה.');
+  else if (converted) message('קובץ MOBI הומר ל־EPUB ונוסף לספרייה.');
 };
 app.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openLibraryBook(b));
 app.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{const book=state.books.find(x=>x.id===b.dataset.delete);if(book&&confirm('למחוק את "'+book.title+'"?')){await removeBook(book.id);await refresh();}});
@@ -152,21 +158,25 @@ function importBook(file) {
   const run = importQueue.catch(() => {}).then(async () => {
     if (!scope || scope !== localLibrary()) return {};
     const extension = file.name.split('.').pop().toLowerCase();
-    if (!['epub', 'pdf'].includes(extension)) return {};
-    const book = {id: crypto.randomUUID(), type: extension, title: file.name.replace(/\.(epub|pdf)$/i, ''),
+    if (!['epub', 'pdf', 'mobi'].includes(extension)) return {};
+    const fromMobi = extension === 'mobi';
+    if (fromMobi) file = await mobiToEpub(file);
+    if (scope !== localLibrary()) return {};
+    const type = fromMobi ? 'epub' : extension;
+    const book = {id: crypto.randomUUID(), type, title: file.name.replace(/\.(epub|pdf)$/i, ''),
       file, localLibrary: scope, addedAt: Date.now(), location: null, progress: null};
     const hash = await identify(book);
     for (const existing of await allBooks()) {
       if (existing.file.size === file.size && await identify(existing) === hash) {
-        return {id: existing.id, exists: true};
+        return {id: existing.id, exists: true, fromMobi};
       }
     }
-    if (extension === 'epub') {
+    if (type === 'epub') {
       const catalog = await readCatalog().catch(() => null);
       if (catalog?.books.some(entry => entry.book === hash)) return {exists: true};
     }
     await saveBook(book);
-    return {id: book.id};
+    return {id: book.id, fromMobi};
   });
   importQueue = run;
   return run;
