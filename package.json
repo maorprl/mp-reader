@@ -11,7 +11,7 @@
   "dependencies": {
     "epubjs": "0.3.93",
     "pdfjs-dist": "6.5.438",
-    "@lingo-reader/mobi-parser": "^1.0.0",
+    "@lingo-reader/mobi-parser": "^0.4.7",
     "fflate": "^0.8.2"
   },
   "devDependencies": {
