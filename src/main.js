@@ -189,9 +189,12 @@ window.addEventListener('mp-reader-import', async event => {
   if (!/^\/import\/[a-f0-9-]+$/.test(url)) return;
   try {
     const response = await fetch(url);
-    if (!response.ok) throw new Error('Could not read the selected EPUB');
-    const filename = /\.epub$/i.test(name) ? name : name + '.epub';
-    const file = new File([await response.blob()], filename, {type: 'application/epub+zip', lastModified: 0});
+    if (!response.ok) throw new Error('Could not read the selected book');
+    const filename = /\.(epub|mobi)$/i.test(name) ? name : name + '.epub';
+    const file = new File([await response.blob()], filename, {
+      type: /\.mobi$/i.test(filename) ? 'application/x-mobipocket-ebook' : 'application/epub+zip',
+      lastModified: 0,
+    });
     const {id, exists} = await importBook(file);
     if (!id && exists) {
       await refresh();
@@ -202,7 +205,7 @@ window.addEventListener('mp-reader-import', async event => {
     if (id) await openBook(id);
   } catch (error) {
     console.error(error);
-    message('לא ניתן לפתוח את קובץ ה־EPUB.');
+    message('לא ניתן לפתוח את הספר. בדוק שהקובץ אינו מוגן או פגום.');
   }
 });
 
