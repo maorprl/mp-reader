@@ -5,10 +5,36 @@ const xml = value => String(value ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
 })[c]);
 
-function xhtml(html) {
+async function xhtml(html, entries, manifest, chapterIndex) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('script, iframe, object, embed, form, meta, link, base').forEach(node => node.remove());
-  // An EPUB must not load remote assets or execute scripts from the source book.
+  // Copy image resources into the EPUB while the MOBI parser's blob URLs are alive.
+  let number = 0;
+  for (const image of doc.querySelectorAll('img[src]')) {
+    const url = image.getAttribute('src') || '';
+    if (!url.startsWith('blob:')) continue;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Image unavailable');
+      const blob = await response.blob();
+      const media = {
+        'image/jpeg': ['jpg', 'image/jpeg'], 'image/png': ['png', 'image/png'],
+        'image/gif': ['gif', 'image/gif'], 'image/svg+xml': ['svg', 'image/svg+xml'],
+      }[blob.type];
+      if (!media || blob.size > 10 * 1024 * 1024) {
+        image.removeAttribute('src');
+        continue;
+      }
+      const id = 'img-' + chapterIndex + '-' + (++number);
+      const fileName = id + '.' + media[0];
+      entries['OEBPS/' + fileName] = new Uint8Array(await blob.arrayBuffer());
+      manifest.push('<item id="' + id + '" href="' + fileName +
+        '" media-type="' + media[1] + '"/>');
+      image.setAttribute('src', fileName);
+    } catch {
+      image.removeAttribute('src');
+    }
+  }
   doc.querySelectorAll('*').forEach(node => {
     for (const attr of [...node.attributes]) {
       if (/^on/i.test(attr.name) || attr.name === 'srcdoc') node.removeAttribute(attr.name);
@@ -16,8 +42,7 @@ function xhtml(html) {
           /^(?:https?:|javascript:|file:|blob:)/i.test(attr.value.trim())) node.removeAttribute(attr.name);
     }
   });
-  const body = [...doc.body.childNodes].map(node => new XMLSerializer().serializeToString(node)).join('');
-  return body || '<p> </p>';
+  return [...doc.body.childNodes].map(node => new XMLSerializer().serializeToString(node)).join('') || '<p> </p>';
 }
 
 function makeZip(entries) {
@@ -54,7 +79,7 @@ export async function mobiToEpub(file) {
       if (!loaded?.html) continue;
       const name = 'chapter-' + String(index + 1).padStart(4, '0') + '.xhtml';
       const chapterId = 'ch' + index;
-      const body = xhtml(loaded.html);
+      const body = await xhtml(loaded.html, entries, manifest, index);
       entries['OEBPS/' + name] = strToU8(
         '<?xml version="1.0" encoding="UTF-8"?>' +
         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>' +
@@ -77,7 +102,7 @@ export async function mobiToEpub(file) {
       '<dc:identifier id="bookid">' + xml(id) + '</dc:identifier>' +
       '<dc:title>' + xml(title) + '</dc:title>' +
       '<dc:language>' + xml(metadata.language || 'und') + '</dc:language>' +
-      (metadata.author || []).map(author => '<dc:creator>' + xml(author) + '</dc:creator>').join('') +
+      (Array.isArray(metadata.author) ? metadata.author : metadata.author ? [metadata.author] : []).map(author => '<dc:creator>' + xml(author) + '</dc:creator>').join('') +
       '</metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' +
       manifest.join('') + '</manifest><spine toc="ncx">' + spineRefs.join('') + '</spine></package>');
 
