@@ -10,7 +10,7 @@ import {mobiToEpub} from './mobi-convert.js';
 import './style.css';
 pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
 const app=document.querySelector('#app');
-const state={books:[],book:null,epub:null,rendition:null,pdf:null,page:1,zoom:1.2,font:150,theme:'day',token:0};
+const state={books:[],book:null,epub:null,rendition:null,pdf:null,page:1,zoom:1.2,font:130,theme:'day',token:0};
 const readingThemes = {
   day: ['#fffdf7', '#302c28'],
   sepia: ['#f1e2c5', '#392d22'],
