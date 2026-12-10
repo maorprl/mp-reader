@@ -458,7 +458,23 @@ async function navigate(n) {
     const scroller = rendition.manager.container;
     if (!scroller?.clientHeight) return;
     const start = scroller.scrollTop;
-    scroller.scrollTop = readingPageOffset(scroller, rendition.getContents(), n);
+    let target = readingPageOffset(scroller, rendition.getContents(), n);
+    if (n < 0) {
+      // Match the displayed page counter: from page 2, Previous must reach
+      // the beginning of page 1, not stop on a partially visible line.
+      const current = rendition.currentLocation()?.start;
+      const frame = rendition.getContents().find(contents =>
+        contents.sectionIndex === current?.index)?.window.frameElement;
+      if (frame) {
+        const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+        const chapterStart = scroller.scrollTop + frame.getBoundingClientRect().top - top;
+        const offset = top - frame.getBoundingClientRect().top;
+        if (offset >= scroller.clientHeight && offset < 2 * scroller.clientHeight) {
+          target = Math.max(0, chapterStart);
+        }
+      }
+    }
+    scroller.scrollTop = target;
     if (scroller.scrollTop !== start) {
       progress.clearZoomEdge();
       progress.followScroll = true;
