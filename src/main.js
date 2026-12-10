@@ -223,7 +223,7 @@ const readerLabels = {
     back: '↩ Library', toc: 'Table of contents', previous: 'Previous', next: 'Next',
     close: 'Close ✕', loading: 'Loading…', position: 'Calculating progress…',
     bookProgress: percent => 'Book progress: ' + percent + '%',
-    chapterPage: (current, total) => 'Pg ' + current + '/' + total,
+    chapterPage: (current, total) => 'עמ׳ ' + current + '/' + total,
     smaller: 'Decrease font size', larger: 'Increase font size', theme: 'Toggle color theme',
     openError: 'Could not open this book. The file may be damaged or protected.',
     errorNotice: 'An error occurred while opening the book.',
@@ -381,9 +381,13 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
       catch (error) { console.warn('Could not calculate EPUB progress', error); }
     }
     const percent = index >= 0 ? Math.min(100, Math.round(100 * index / Math.max(1, locationCount - 1))) : null;
-    const title = chapterTitles.get(location.start.index) ??
+    const originalTitle = chapterTitles.get(location.start.index) ??
       [...chapterTitles.entries()].filter(([section]) => section <= location.start.index)
         .sort((a, b) => b[0] - a[0])[0]?.[1] ?? '';
+    // MOBI imports may have generated titles ("Part 1", "Part 2"...).
+    // Localize only those placeholders; preserve genuine chapter titles.
+    const genericPart = /^Part\\s+(\\d+)$/i.exec(originalTitle);
+    const title = genericPart ? 'פרק ' + genericPart[1] : originalTitle;
     const page = pageNumber > 0 && displayed.total > 0
       ? labels.chapterPage(pageNumber, displayed.total) : '—';
     summary.replaceChildren();
