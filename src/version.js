@@ -1,1 +1,1 @@
-export const readerVersion = '2.40';
+export const readerVersion = '2.41';
