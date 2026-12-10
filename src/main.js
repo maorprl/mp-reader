@@ -214,7 +214,7 @@ const readerLabels = {
     back: '↩ לספרייה', toc: 'תוכן עניינים', previous: 'הקודם', next: 'הבא',
     close: 'סגור ✕', loading: 'טוען…', position: 'מחשב התקדמות…',
     bookProgress: percent => 'התקדמות בספר: ' + percent + '%',
-    bookLocation: (current, total) => 'מיקום ' + current + ' / ' + total,
+    chapterPage: (current, total) => 'עמוד ' + current + ' / ' + total + ' בפרק',
     smaller: 'הקטנת גופן', larger: 'הגדלת גופן', theme: 'שינוי ערכת צבעים',
     openError: 'לא ניתן לפתוח את הספר. ייתכן שהקובץ פגום או מוגן.',
     errorNotice: 'אירעה שגיאה בפתיחת הספר',
@@ -223,7 +223,7 @@ const readerLabels = {
     back: '↩ Library', toc: 'Table of contents', previous: 'Previous', next: 'Next',
     close: 'Close ✕', loading: 'Loading…', position: 'Calculating progress…',
     bookProgress: percent => 'Book progress: ' + percent + '%',
-    bookLocation: (current, total) => 'Location ' + current + ' / ' + total,
+    chapterPage: (current, total) => 'Page ' + current + ' / ' + total + ' in chapter',
     smaller: 'Decrease font size', larger: 'Increase font size', theme: 'Toggle color theme',
     openError: 'Could not open this book. The file may be damaged or protected.',
     errorNotice: 'An error occurred while opening the book.',
@@ -363,18 +363,29 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     if (!location?.start || token !== state.token) return false;
     const {cfi, displayed} = location.start;
     const anchor = progress.anchor || cfi;
-    // EPUB displayed.page resets at every spine section. Show continuous
-    // book locations instead; they are fixed text positions, not physical pages.
+    // Page numbers are local to the current EPUB section, and change
+    // with the viewport/font. Never describe EPUB 'locations' as pages.
+    let pageNumber = displayed.page;
+    if (progress.continuous) {
+      const frame = rendition.getContents().find(contents => contents.sectionIndex === location.start.index)
+        ?.window.frameElement;
+      const scroller = rendition.manager.container;
+      if (frame && scroller.clientHeight) {
+        const offset = scroller.getBoundingClientRect().top - frame.getBoundingClientRect().top;
+        pageNumber = Math.min(displayed.total, Math.floor(Math.max(0, offset) / scroller.clientHeight) + 1);
+      }
+    }
     let index = -1;
     if (locationCount > 0) {
-      try { index = epub.locations.locationFromCfi(cfi); }
-      catch (error) { console.warn('Could not locate EPUB position', error); }
+      try { index = epub.locations.locationFromCfi(anchor); }
+      catch (error) { console.warn('Could not calculate EPUB progress', error); }
     }
     const percent = index >= 0 ? Math.min(100, Math.round(100 * index / Math.max(1, locationCount - 1))) : null;
     const title = chapterTitles.get(location.start.index) ??
       [...chapterTitles.entries()].filter(([section]) => section <= location.start.index)
         .sort((a, b) => b[0] - a[0])[0]?.[1] ?? '';
-    const position = index >= 0 ? labels.bookLocation(index + 1, locationCount) : '…';
+    const page = pageNumber > 0 && displayed.total > 0
+      ? labels.chapterPage(pageNumber, displayed.total) : '—';
     summary.replaceChildren();
     if (title) {
       const chapter = document.createElement('span');
@@ -385,10 +396,10 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     }
     const number = document.createElement('span');
     number.className = 'progress-location';
-    number.textContent = position + (percent === null ? '' : ' · ' + percent + '%');
+    number.textContent = page + (percent === null ? '' : ' · ' + percent + '%');
     summary.append(number);
     summary.setAttribute('aria-label', (title ? title + ' · ' : '') +
-      position + (percent === null ? '' : ' · ' + labels.bookProgress(percent)));
+      page + (percent === null ? '' : ' · ' + labels.bookProgress(percent)));
     if (percent === null ||
         (book.readingPercent?.location === anchor && book.readingPercent.value === percent)) return false;
     book.readingPercent = {location: anchor, value: percent};
