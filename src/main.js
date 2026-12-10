@@ -343,7 +343,9 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
   progress.setChapterTitles = entries => {
     const visit = items => {
       for (const item of items) {
-        const section = epub.spine.get(item.href);
+        let section;
+        try { section = epub.spine.get(item.href); }
+        catch { section = null; }
         if (section && item.label?.trim() && !chapterTitles.has(section.index))
           chapterTitles.set(section.index, item.label.trim());
         visit(item.subitems ?? []);
