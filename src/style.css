@@ -378,3 +378,29 @@
     padding-block: 4px;
   }
 }
+
+/* Continuous EPUB position is book-wide; chapter name gives context at boundaries. */
+.epub-progress .progress-summary {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+}
+.epub-progress .progress-chapter {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.epub-progress .progress-chapter:not(:empty)::after { content: " ·"; }
+.epub-progress .progress-location {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 620px) {
+  .epub-progress .progress-summary { font-size: 11px; }
+  .epub-progress .progress-chapter { max-width: 30%; }
+}
