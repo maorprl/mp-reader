@@ -214,6 +214,7 @@ const readerLabels = {
     back: '↩ לספרייה', toc: 'תוכן עניינים', previous: 'הקודם', next: 'הבא',
     close: 'סגור ✕', loading: 'טוען…', position: 'מחשב התקדמות…',
     bookProgress: percent => 'התקדמות בספר: ' + percent + '%',
+    bookLocation: (current, total) => 'מיקום ' + current + ' / ' + total,
     smaller: 'הקטנת גופן', larger: 'הגדלת גופן', theme: 'שינוי ערכת צבעים',
     openError: 'לא ניתן לפתוח את הספר. ייתכן שהקובץ פגום או מוגן.',
     errorNotice: 'אירעה שגיאה בפתיחת הספר',
@@ -222,6 +223,7 @@ const readerLabels = {
     back: '↩ Library', toc: 'Table of contents', previous: 'Previous', next: 'Next',
     close: 'Close ✕', loading: 'Loading…', position: 'Calculating progress…',
     bookProgress: percent => 'Book progress: ' + percent + '%',
+    bookLocation: (current, total) => 'Location ' + current + ' / ' + total,
     smaller: 'Decrease font size', larger: 'Increase font size', theme: 'Toggle color theme',
     openError: 'Could not open this book. The file may be damaged or protected.',
     errorNotice: 'An error occurred while opening the book.',
@@ -250,7 +252,7 @@ async function getReaderLanguage(epub) {
 
 function shell(book, language = 'he'){const labels = readerLabels[language];app.innerHTML=`<div class="reader ${book.type === 'epub' ? 'reading-clean' : ''}" lang="${language}" dir="${language === 'en' ? 'ltr' : 'rtl'}"><header class="reading-top"><button id="back">${labels.back}</button><strong dir="auto">${esc(book.title)}</strong><button id="toc" ${book.type==='pdf'?'hidden':''}>${labels.toc}</button></header>
 <div class="stage" data-theme="${book.type === 'epub' ? state.theme : 'day'}"><div id="viewport" class="viewport">${labels.loading}</div></div>
-<footer class="controls" ${book.type === 'epub' ? 'aria-describedby="position"' : ''}><div class="nav"><button id="prev" aria-label="${labels.previous}">${labels.previous}</button>${book.type === 'epub' ? '' : '<span id="position">—</span>'}<button id="next" aria-label="${labels.next}">${labels.next}</button></div><div class="settings"><div class="appearance-controls"><button id="smaller" ${book.type === 'epub' ? `aria-label="${labels.smaller}"` : ''}>−</button><span id="size-label"></span><button id="larger" ${book.type === 'epub' ? `aria-label="${labels.larger}"` : ''}>＋</button></div></div>${book.type === 'epub' ? `<div id="position" class="epub-progress"><span class="progress-summary" dir="ltr">—</span></div>` : ''}</footer>
+<footer class="controls" ${book.type === 'epub' ? 'aria-describedby="position"' : ''}><div class="nav"><button id="prev" aria-label="${labels.previous}">${labels.previous}</button>${book.type === 'epub' ? '' : '<span id="position">—</span>'}<button id="next" aria-label="${labels.next}">${labels.next}</button></div><div class="settings"><div class="appearance-controls"><button id="smaller" ${book.type === 'epub' ? `aria-label="${labels.smaller}"` : ''}>−</button><span id="size-label"></span><button id="larger" ${book.type === 'epub' ? `aria-label="${labels.larger}"` : ''}>＋</button></div></div>${book.type === 'epub' ? `<div id="position" class="epub-progress"><span class="progress-summary" dir="auto">—</span></div>` : ''}</footer>
 <aside class="toc-panel" id="toc-panel" hidden><button id="close-toc">${labels.close}</button><h3>${labels.toc}</h3><div id="toc-list"></div></aside>
 </div><div id="notice" class="notice" hidden></div>`;
 app.querySelector('#back').onclick=closeBook;
@@ -299,7 +301,7 @@ progress.indexed = displayed.then(() => {
 }, () => {});
 await displayed;
 if (state.token === token) watchReadingState(book, state.rendition, progress, tools, state.readerTools.signal);
-if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;const toc=app.querySelector('#toc-list');toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
+if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;const toc=app.querySelector('#toc-list');progress.setChapterTitles(navigation.toc ?? []);toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
 function watchReadingState(book, rendition, progress, tools, signal) {
   let running = false;
   const canApply = () => !signal.aborted && !progress.resizing && !progress.navigating && !progress.followScroll && Boolean(progress.anchor) && tools.canRefresh();
@@ -337,6 +339,19 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
   const summary = app.querySelector('.progress-summary');
   let location;
   let locationCount = 0;
+  const chapterTitles = new Map();
+  progress.setChapterTitles = entries => {
+    const visit = items => {
+      for (const item of items) {
+        const section = epub.spine.get(item.href);
+        if (section && item.label?.trim() && !chapterTitles.has(section.index))
+          chapterTitles.set(section.index, item.label.trim());
+        visit(item.subitems ?? []);
+      }
+    };
+    visit(entries);
+    update();
+  };
   const readerViewport = app.querySelector('#viewport');
   const clearZoomEdge = progress.clearZoomEdge = () => {
     readerViewport.style.removeProperty('--zoom-clip');
@@ -346,21 +361,32 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     if (!location?.start || token !== state.token) return false;
     const {cfi, displayed} = location.start;
     const anchor = progress.anchor || cfi;
-    let pageNumber = displayed.page;
-    if (progress.continuous) {
-      const frame = rendition.getContents().find(contents => contents.sectionIndex === location.start.index)
-        ?.window.frameElement;
-      const scroller = rendition.manager.container;
-      if (frame && scroller.clientHeight) {
-        const offset = scroller.getBoundingClientRect().top - frame.getBoundingClientRect().top;
-        pageNumber = Math.min(displayed.total, Math.floor(Math.max(0, offset) / scroller.clientHeight) + 1);
-      }
+    // EPUB displayed.page resets at every spine section. Show continuous
+    // book locations instead; they are fixed text positions, not physical pages.
+    let index = -1;
+    if (locationCount > 0) {
+      try { index = epub.locations.locationFromCfi(cfi); }
+      catch (error) { console.warn('Could not locate EPUB position', error); }
     }
-    const page = pageNumber > 0 && displayed.total > 0 ? pageNumber + ' / ' + displayed.total : '—';
-    const index = locationCount > 0 ? epub.locations.locationFromCfi(anchor) : -1;
     const percent = index >= 0 ? Math.min(100, Math.round(100 * index / Math.max(1, locationCount - 1))) : null;
-    summary.textContent = percent === null ? page : page + ' · ' + percent + '%';
-    summary.setAttribute('aria-label', percent === null ? page : page + ' · ' + labels.bookProgress(percent));
+    const title = chapterTitles.get(location.start.index) ??
+      [...chapterTitles.entries()].filter(([section]) => section <= location.start.index)
+        .sort((a, b) => b[0] - a[0])[0]?.[1] ?? '';
+    const position = index >= 0 ? labels.bookLocation(index + 1, locationCount) : '…';
+    summary.replaceChildren();
+    if (title) {
+      const chapter = document.createElement('span');
+      chapter.className = 'progress-chapter';
+      chapter.textContent = title;
+      chapter.title = title;
+      summary.append(chapter);
+    }
+    const number = document.createElement('span');
+    number.className = 'progress-location';
+    number.textContent = position + (percent === null ? '' : ' · ' + percent + '%');
+    summary.append(number);
+    summary.setAttribute('aria-label', (title ? title + ' · ' : '') +
+      position + (percent === null ? '' : ' · ' + labels.bookProgress(percent)));
     if (percent === null ||
         (book.readingPercent?.location === anchor && book.readingPercent.value === percent)) return false;
     book.readingPercent = {location: anchor, value: percent};
