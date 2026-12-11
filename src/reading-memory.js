@@ -1,3 +1,4 @@
+import ePub from 'epubjs';
 // Local-first reading history and optional memory review. No generated AI claims.
 const DAY = 86400000;
 const MAX_SESSIONS = 200;
@@ -68,8 +69,7 @@ function element(tag, text, className) {
 export function openReadingMemory(book, epub, {onClose} = {}) {
   const sessions = [...(book.readingSessions ?? [])].reverse();
   const highlights = book.highlights ?? [];
-  const compare = epub?.epubcfi?.compare?.bind(epub.epubcfi) ??
-    ((a, b) => String(a).localeCompare(String(b)));
+  const compare = new ePub.CFI().compare;
   const dialog = document.createElement('dialog');
   dialog.className = 'memory-dialog';
   dialog.dir = 'rtl';
