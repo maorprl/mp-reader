@@ -292,7 +292,7 @@ state.rendition.themes.select("mp-display-" + state.theme);
 state.rendition.themes.fontSize(state.font+'%');const progress = trackEpubProgress(state.epub, state.rendition, book, labels, token);
 progress.continuous = continuous;
 state.epubProgress = progress;
-const memory = createReadingMemory(book, saveBook);
+const memory = createReadingMemory(book, saveBook, state.epub.epubcfi.compare.bind(state.epub.epubcfi));
 state.readingMemory = memory;
 state.readerTools = new AbortController();
 const tools = attachReaderTools({root: app, book, rendition: state.rendition, language,
