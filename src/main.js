@@ -224,7 +224,7 @@ const readerLabels = {
     back: '↩ Library', toc: 'Table of contents', previous: 'Previous', next: 'Next',
     close: 'Close ✕', loading: 'Loading…', position: 'Calculating progress…',
     bookProgress: percent => 'Book progress: ' + percent + '%',
-    chapterPage: (current, total) => 'עמ׳ ' + current + '/' + total,
+    chapterPage: (current, total) => 'Pg ' + current + '/' + total,
     smaller: 'Decrease font size', larger: 'Increase font size', theme: 'Toggle color theme',
     openError: 'Could not open this book. The file may be damaged or protected.',
     errorNotice: 'An error occurred while opening the book.',
@@ -391,7 +391,7 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     // MOBI imports may have generated titles ("Part 1", "Part 2"...).
     // Localize only those placeholders; preserve genuine chapter titles.
     const genericPart = /^Part\\s+(\\d+)$/i.exec(originalTitle);
-    const title = genericPart ? 'פרק ' + genericPart[1] : originalTitle;
+    const title = genericPart ? (labels === readerLabels.he ? 'פרק ' : 'Part ') + genericPart[1] : originalTitle;
     const page = pageNumber > 0 && displayed.total > 0
       ? labels.chapterPage(pageNumber, displayed.total) : '—';
     summary.replaceChildren();
@@ -404,6 +404,7 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     }
     const number = document.createElement('span');
     number.className = 'progress-location';
+    number.dir = labels === readerLabels.he ? 'rtl' : 'ltr';
     number.textContent = page + (percent === null ? '' : ' · ' + percent + '%');
     summary.append(number);
     summary.setAttribute('aria-label', (title ? title + ' · ' : '') +
