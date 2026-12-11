@@ -91,7 +91,7 @@ function chapterLookup(epub, signal) {
   };
 }
 
-export function attachReaderTools({root, book, rendition, language, direction, progress, navigate, changeSize, fontAt, theme, setTheme, persist, signal}) {
+export function attachReaderTools({root, book, rendition, language, direction, progress, navigate, changeSize, fontAt, theme, setTheme, persist, signal, openMemory}) {
   const t = translations[language];
   const chapterAt = chapterLookup(rendition.book, signal);
   const bookmarks = book.bookmarks ??= [];
@@ -120,6 +120,7 @@ export function attachReaderTools({root, book, rendition, language, direction, p
       <button type="button" data-close>${t.close}</button>
     </div>
     <button type="button" data-reader-toc>${t.toc}</button>
+    <button type="button" data-memory-review>רענון זיכרון</button>
     <details data-search>
       <summary>${t.search}</summary>
       <form data-search-form>
@@ -173,6 +174,7 @@ export function attachReaderTools({root, book, rendition, language, direction, p
     <p data-error role="status"></p>`;
   root.querySelector('.reader').append(panel);
   const query = selector => panel.querySelector(selector);
+  query('[data-memory-review]').onclick = () => { panel.hidden = true; openMemory?.(); };
   const appearance = root.querySelector('.settings .appearance-controls');
   const previous = root.querySelector('#prev');
   const next = root.querySelector('#next');
