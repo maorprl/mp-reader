@@ -2,17 +2,20 @@
 const DAY = 86400000;
 const MAX_SESSIONS = 200;
 
-export function createReadingMemory(book, persist) {
+export function createReadingMemory(book, persist, compare = (a, b) => String(a).localeCompare(String(b))) {
   book.readingSessions ??= [];
   const previous = book.readingSessions.at(-1);
   const gap = previous?.endedAt ? Date.now() - previous.endedAt : 0;
   let startedAt = Date.now();
+  let sessionId = crypto.randomUUID();
   let startCfi = null;
   let lastCfi = null;
+  let minCfi = null;
+  let maxCfi = null;
   let movements = 0;
   let dirty = false;
   let lastActiveAt = Date.now();
-  const id = crypto.randomUUID();
+  // A session ID is regenerated whenever inactivity starts a new session.
 
   function observe(cfi) {
     if (!cfi) return;
@@ -20,11 +23,17 @@ export function createReadingMemory(book, persist) {
     if (now - lastActiveAt > 30 * 60000) {
       finish().catch(console.error);
       startedAt = now;
+      sessionId = crypto.randomUUID();
       startCfi = null;
+      lastCfi = null;
+      minCfi = null;
+      maxCfi = null;
       movements = 0;
     }
     lastActiveAt = now;
     if (!startCfi) startCfi = cfi;
+    if (!minCfi || compareCfi(cfi, minCfi, compare) < 0) minCfi = cfi;
+    if (!maxCfi || compareCfi(cfi, maxCfi, compare) > 0) maxCfi = cfi;
     if (lastCfi && lastCfi !== cfi) movements++;
     lastCfi = cfi;
     dirty = true;
@@ -32,8 +41,8 @@ export function createReadingMemory(book, persist) {
 
   async function finish() {
     if (!dirty || !startCfi || !lastCfi) return;
-    const existing = book.readingSessions.find(entry => entry.id === id);
-    const record = {id, startedAt, endedAt: Date.now(), startCfi, endCfi: lastCfi, movements};
+    const existing = book.readingSessions.find(entry => entry.id === sessionId);
+    const record = {id: sessionId, startedAt, endedAt: Date.now(), startCfi, endCfi: lastCfi, minCfi, maxCfi, movements};
     // A short visit to check a note is not a completed reading session.
     if (record.endedAt - startedAt < 5 * 60000 && movements < 2) return;
     if (existing) Object.assign(existing, record);
@@ -131,7 +140,7 @@ export function openReadingMemory(book, epub, {onClose} = {}) {
     if (chosen.length) {
       for (const session of chosen) {
         // Conservative interval: endpoints only; a session may have involved revisiting pages.
-        const bounds = [session.startCfi, session.endCfi].filter(Boolean).sort(compare);
+        const bounds = [session.minCfi ?? session.startCfi, session.maxCfi ?? session.endCfi].filter(Boolean).sort(compare);
         for (const entry of highlights) {
           if (!entry.cfi || !bounds.length) continue;
           if (compareCfi(entry.cfi, bounds[0], compare) >= 0 &&
