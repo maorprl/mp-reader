@@ -298,14 +298,14 @@ state.readerTools = new AbortController();
 const tools = attachReaderTools({root: app, book, rendition: state.rendition, language,
   direction: state.epub.packaging?.metadata?.direction || direction, progress, navigate, changeSize, fontAt, theme: state.theme, setTheme,
   persist: () => saveReadingState(book), signal: state.readerTools.signal,
-  openMemory: () => openReadingMemory(book, state.epub),});
+  openMemory: () => openReadingMemory(book, state.epub, {persist: saveBook}),});
 const displayed = state.rendition.display(book.location || undefined);
 progress.indexed = displayed.then(() => {
   if (state.token === token) return progress.index();
 }, () => {});
 await displayed;
 if (state.token === token) watchReadingState(book, state.rendition, progress, tools, state.readerTools.signal);
-if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;if (memory.offer && book.readingSessions?.length) { const dismiss = offerReadingMemory(book, state.epub); state.readerTools.signal.addEventListener('abort', dismiss, {once:true}); }const toc=app.querySelector('#toc-list');progress.setChapterTitles(navigation.toc ?? []);toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
+if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;if (memory.offer && book.readingSessions?.length) { const dismiss = offerReadingMemory(book, state.epub, {persist: saveBook}); state.readerTools.signal.addEventListener('abort', dismiss, {once:true}); }const toc=app.querySelector('#toc-list');progress.setChapterTitles(navigation.toc ?? []);toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
 function watchReadingState(book, rendition, progress, tools, signal) {
   let running = false;
   const canApply = () => !signal.aborted && !progress.resizing && !progress.navigating && !progress.followScroll && Boolean(progress.anchor) && tools.canRefresh();
@@ -420,7 +420,7 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     location = current;
     if (progress.followScroll || !progress.anchor) progress.anchor = current.start.cfi;
     progress.followScroll = false;
-    state.readingMemory?.observe(current.start.cfi);
+    state.readingMemory?.observe(current.start.cfi, current.end?.cfi ?? current.start.cfi);
     const changedPercent = update();
     if (book.location === progress.anchor && !changedPercent) return;
     book.location = progress.anchor;
