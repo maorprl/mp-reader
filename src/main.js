@@ -7,6 +7,7 @@ import {attachReaderTools, defaultLayout, setReaderLayout} from './reader-tools.
 import {setupSync, showPairingScreen, syncBook, isPaired, readCatalog, uploadBook, downloadBook, identify, localLibrary} from './sync.js';
 import {readingPageOffset, textLineAt} from './reading-page.js';
 import {mobiToEpub} from './mobi-convert.js';
+import {createReadingMemory, openReadingMemory, offerReadingMemory} from './reading-memory.js';
 import './style.css';
 pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
 const app=document.querySelector('#app');
@@ -291,17 +292,20 @@ state.rendition.themes.select("mp-display-" + state.theme);
 state.rendition.themes.fontSize(state.font+'%');const progress = trackEpubProgress(state.epub, state.rendition, book, labels, token);
 progress.continuous = continuous;
 state.epubProgress = progress;
+const memory = createReadingMemory(book, saveBook);
+state.readingMemory = memory;
 state.readerTools = new AbortController();
 const tools = attachReaderTools({root: app, book, rendition: state.rendition, language,
   direction: state.epub.packaging?.metadata?.direction || direction, progress, navigate, changeSize, fontAt, theme: state.theme, setTheme,
-  persist: () => saveReadingState(book), signal: state.readerTools.signal});
+  persist: () => saveReadingState(book), signal: state.readerTools.signal,
+  openMemory: () => openReadingMemory(book, state.epub),});
 const displayed = state.rendition.display(book.location || undefined);
 progress.indexed = displayed.then(() => {
   if (state.token === token) return progress.index();
 }, () => {});
 await displayed;
 if (state.token === token) watchReadingState(book, state.rendition, progress, tools, state.readerTools.signal);
-if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;const toc=app.querySelector('#toc-list');progress.setChapterTitles(navigation.toc ?? []);toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
+if(state.token!==token)return;const navigation=await state.epub.loaded.navigation;if(state.token!==token)return;if (memory.offer && book.readingSessions?.length) { const dismiss = offerReadingMemory(book, state.epub); state.readerTools.signal.addEventListener('abort', dismiss, {once:true}); }const toc=app.querySelector('#toc-list');progress.setChapterTitles(navigation.toc ?? []);toc.replaceChildren();for(const item of navigation.toc||[]){const b=document.createElement('button');b.textContent=item.label;b.dir='auto';b.style.textAlign='start';b.onclick=async()=>{if (state.epubProgress.resizing) return;app.querySelector('#toc-panel').hidden=true;state.epubProgress.anchor = null;await state.rendition.display(item.href);};toc.append(b);}}}catch(err){if(state.token!==token)return;console.error(err);app.querySelector('#viewport').textContent=labels.openError;message(labels.errorNotice);}}
 function watchReadingState(book, rendition, progress, tools, signal) {
   let running = false;
   const canApply = () => !signal.aborted && !progress.resizing && !progress.navigating && !progress.followScroll && Boolean(progress.anchor) && tools.canRefresh();
@@ -415,6 +419,7 @@ function trackEpubProgress(epub, rendition, book, labels, token) {
     location = current;
     if (progress.followScroll || !progress.anchor) progress.anchor = current.start.cfi;
     progress.followScroll = false;
+    state.readingMemory?.observe(current.start.cfi);
     const changedPercent = update();
     if (book.location === progress.anchor && !changedPercent) return;
     book.location = progress.anchor;
@@ -554,9 +559,13 @@ async function changeSize(n){if(state.pdf){state.zoom=Math.max(.5,Math.min(3,sta
     console.error(error);
   }
 }}
-async function destroy(){state.token++;state.readerTools?.abort();state.readerTools=null;try{state.rendition?.destroy();}catch{}try{state.epub?.destroy();}catch{}try{await state.pdf?.destroy();}catch{}state.rendition=null;state.epubProgress=null;state.epub=null;state.pdf=null;state.book=null;}
-async function closeBook(){await state.epubProgress?.flush().catch(console.error);await destroy();await refresh();}
+async function destroy(){state.token++;state.readerTools?.abort();state.readerTools=null;state.readingMemory=null;try{state.rendition?.destroy();}catch{}try{state.epub?.destroy();}catch{}try{await state.pdf?.destroy();}catch{}state.rendition=null;state.epubProgress=null;state.epub=null;state.pdf=null;state.book=null;}
+async function closeBook(){await state.epubProgress?.flush().catch(console.error);await state.readingMemory?.finish().catch(console.error);await destroy();await refresh();}
 refresh().catch(err=>{console.error(err);app.textContent='לא ניתן לפתוח את הספרייה המקומית בדפדפן הזה.';});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') state.readingMemory?.finish().catch(console.error);
+});
 
 window.addEventListener('focus', () => {
   if (isPaired() && !state.book && !document.querySelector('dialog[open]')) refresh().catch(console.error);
